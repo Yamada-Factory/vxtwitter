@@ -3,7 +3,8 @@ import io
 from configHandler import config
 
 pathregex = re.compile("\\w{1,15}\\/(status|statuses)\\/(\\d{2,20})")
-endTCOregex = re.compile("(^.*?)[ \n]+https:\/\/t.co\/.*?$",flags=re.DOTALL)
+tweetVideoRegex = re.compile(r"https://video\.twimg\.com/tweet_video/([A-Za-z0-9_-]+)\.mp4")
+endTCOregex =re.compile("(^.*?)[ \n]+https:\/\/t.co\/.*?$",flags=re.DOTALL)
 
 def getTweetIdFromUrl(url):
     match = pathregex.search(url)
@@ -48,7 +49,7 @@ def fixMedia(mediaInfo):
     if 'video.twimg.com' not in mediaInfo['url'] or 'convert?url=' in mediaInfo['url'] or 'originalUrl' in mediaInfo:
         return mediaInfo
     mediaInfo["originalUrl"] = mediaInfo['url']
-    mediaInfo['url'] = mediaInfo['url'].replace("https://video.twimg.com",f"{config['config']['url']}/tvid").replace(".mp4","")
+    #mediaInfo['url'] = mediaInfo['url'].replace("https://video.twimg.com",f"{config['config']['url']}/tvid").replace(".mp4","")
     return mediaInfo
 
 def determineEmbedTweet(tweetData):
@@ -64,10 +65,41 @@ def determineEmbedTweet(tweetData):
         return tweetData['qrt']
     return tweetData
 
-def determineMediaToEmbed(tweetData,embedIndex = -1,convertGif = True):
+def isConvertedGifUrl(url):
+    gcApi = config['config']['gifConvertAPI']
+    if gcApi in ("", "none", "local"):
+        return False
+    return url.startswith(gcApi + "/")
+
+def mediaToGifConvert(media):
+    if media['type'] != "gif":
+        raise Exception("non gif passed to mediaToGifConvert")
+    if config['config']['gifConvertAPI'] != "" and config['config']['gifConvertAPI'] != "none" and config['config']['gifConvertAPI'] != "local":
+        gcApi = config['config']['gifConvertAPI']
+        if media['url'].startswith(gcApi + "/"):
+            return media
+        #if gcApi == "local": # TODO
+            #gcApi = f"{config['config']['url']}/gifconvert"
+        vurl=media['originalUrl'] if 'originalUrl' in media else media['url']
+        m = tweetVideoRegex.match(vurl)
+        if m:
+            media['url'] = f"{gcApi}/tweet_video/{m.group(1)}.avif"
+        else:
+            media['url'] = gcApi + "/convert.avif?url=" + vurl
+    return media
+
+def clampEmbedIndex(tweetData,embedIndex):
+    if embedIndex < 0 or embedIndex >= len(tweetData.get('media_extended') or []):
+        return -1
+    return embedIndex
+
+def determineMediaToEmbed(tweetData,embedIndex = -1,convertGif = True,isGeneratingActivity=False):
+    embedIndex = clampEmbedIndex(tweetData,embedIndex)
     if tweetData['allSameType'] and tweetData['media_extended'][0]['type'] == "image" and embedIndex == -1 and tweetData['combinedMediaUrl'] != None:
         return {"url":tweetData['combinedMediaUrl'],"type":"image"}
     else:
+        userPickedImg=embedIndex != -1
+
         # this means we have mixed media or video, and we're only going to embed one
         if embedIndex == -1: # if the user didn't specify an index, we'll just use the first one
             embedIndex = 0
@@ -75,7 +107,16 @@ def determineMediaToEmbed(tweetData,embedIndex = -1,convertGif = True):
         media=fixMedia(media)
         suffix=""
         if len(tweetData["media_extended"]) > 1:
-            suffix = f' • Media {embedIndex+1}/{len(tweetData["media_extended"])}'
+            if userPickedImg:
+                suffix = f' • Media {embedIndex+1}/{len(tweetData["media_extended"])}'
+            else:
+                # basically, activity embeds (primarily on Discord) are handled by activity.py, and they support Images and gifs in the same embed
+                # but this would clash with the original embed which only supports one type of media at a time.
+                # Discord pulls the suffix from the original embed, and the rest of the data from the activity embed
+                # This would cause a post with only images and gifs to show "Tweet has additional media not displayed" even though all the media is there
+                # It's a hacky workaround because suffix can't be altered in the activity (afaik)
+                if (isGeneratingActivity and len([m for m in tweetData['media_extended'] if (m["type"] != "image" and m["type"] != "gif")]) > 0) or not isGeneratingActivity:
+                    suffix = ' • Has additional media not displayed'
         else:
             suffix = ''
         media["suffix"] = suffix
@@ -83,9 +124,18 @@ def determineMediaToEmbed(tweetData,embedIndex = -1,convertGif = True):
             return media
         elif media['type'] == "video" or media['type'] == "gif":
             if media['type'] == "gif" and convertGif:
-                if config['config']['gifConvertAPI'] != "" and config['config']['gifConvertAPI'] != "none":
-                    vurl=media['originalUrl'] if 'originalUrl' in media else media['url']
-                    media['url'] = config['config']['gifConvertAPI'] + "/convert?url=" + vurl
-                    suffix += " • GIF"
-                    media["suffix"] = suffix
+                media = mediaToGifConvert(media)
+                suffix += " • GIF"
+                media["suffix"] = suffix
         return media
+    
+def indexOfAny(list,items,caseInsensitive=False):
+    if caseInsensitive:
+        list = [item.upper() for item in list]
+        items = [item.upper() for item in items]
+    for item in items:
+        try:
+            return list.index(item)
+        except:
+            continue
+    return -1

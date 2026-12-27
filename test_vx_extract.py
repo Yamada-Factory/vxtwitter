@@ -1,4 +1,6 @@
 import os
+from itertools import cycle
+from types import SimpleNamespace
 
 import twExtract
 import utils
@@ -10,32 +12,40 @@ def test_twextract_syndicationAPI():
     assert utils.stripEndTCO(utils.stripEndTCO(tweet["full_text"]))==testMediaTweet_compare['text']
 
 def test_twextract_extractStatusV2Rest():
-    tweet = twExtract.extractStatusV2Rest(testTextTweet,None)['legacy']
+    tweet = twExtract.extractStatusGraphql(twExtract.TWEET_RESULT_BY_REST_ID,testTextTweet,None)['legacy']
     assert utils.stripEndTCO(tweet["full_text"])==testTextTweet_compare['text']
-    tweet = twExtract.extractStatusV2Rest(testVideoTweet,None)['legacy']
+    tweet = twExtract.extractStatusGraphql(twExtract.TWEET_RESULT_BY_REST_ID,testVideoTweet,None)['legacy']
     assert utils.stripEndTCO(tweet["full_text"])==testVideoTweet_compare['text']
-    tweet = twExtract.extractStatusV2Rest(testMediaTweet,None)['legacy']
+    tweet = twExtract.extractStatusGraphql(twExtract.TWEET_RESULT_BY_REST_ID,testMediaTweet,None)['legacy']
     assert utils.stripEndTCO(tweet["full_text"])==testMediaTweet_compare['text']
-    tweet = twExtract.extractStatusV2Rest(testMultiMediaTweet,None)['legacy']
+    tweet = twExtract.extractStatusGraphql(twExtract.TWEET_RESULT_BY_REST_ID,testMultiMediaTweet,None)['legacy']
     assert utils.stripEndTCO(tweet["full_text"])[:94]==testMultiMediaTweet_compare['text'][:94]
     
 
+def test_twextract_v2API_Anon():
+    tweet = twExtract.extractStatusGraphql(twExtract.TWEET_RESULT_BY_REST_ID_ANON,testMediaTweet,workaroundTokens=tokens)['legacy']
+    assert utils.stripEndTCO(tweet["full_text"])==testMediaTweet_compare['text']
+
 def test_twextract_v2API():
-    tweet = twExtract.extractStatusV2(testMediaTweet,workaroundTokens=tokens)['legacy']
+    tweet = twExtract.extractStatusGraphql(twExtract.TWEET_RESULTS_BY_IDS,testMediaTweet,workaroundTokens=tokens)['legacy']
     assert utils.stripEndTCO(tweet["full_text"])==testMediaTweet_compare['text']
 
 def test_twextract_v2AndroidAPI():
-    tweet = twExtract.extractStatusV2Android(testMediaTweet,workaroundTokens=tokens)['legacy']
+    tweet = twExtract.extractStatusGraphql(twExtract.CONVERSATION_TIMELINE_V2,testMediaTweet,workaroundTokens=tokens)['legacy']
+    assert utils.stripEndTCO(tweet["full_text"])==testMediaTweet_compare['text']
+
+def test_twextract_v2iOSAPI():
+    tweet = twExtract.extractStatusGraphql(twExtract.CONVERSATION_TIMELINE,"https://twitter.com/i/status/2118545187425173643",workaroundTokens=tokens)['legacy']
     assert utils.stripEndTCO(tweet["full_text"])==testMediaTweet_compare['text']
 
 def test_twextract_extractStatusV2TweetDetails():
-    tweet = twExtract.extractStatusV2TweetDetail(testMediaTweet,workaroundTokens=tokens)['legacy']
+    tweet = twExtract.extractStatusGraphql(twExtract.TWEET_DETAIL,testMediaTweet,workaroundTokens=tokens)['legacy']
     assert utils.stripEndTCO(tweet["full_text"])==testMediaTweet_compare['text']
 
 ## Tweet retrieve tests ##
     
 def test_twextract_extractV2():
-    tweet = twExtract.extractStatusV2(testTextTweet,workaroundTokens=tokens)
+    tweet = twExtract.extractStatusGraphql(twExtract.TWEET_RESULTS_BY_IDS,testTextTweet,workaroundTokens=tokens)
 
 def test_twextract_UserExtract():
     rawUserData = twExtract.extractUser(testUser,workaroundTokens=tokens)
@@ -103,3 +113,21 @@ def test_twextract_NSFW_TweetExtract():
 def test_twextract_feed():
     tweets = twExtract.extractUserFeedFromId(testUserID,workaroundTokens=tokens) # For now just test that there's no error
     assert len(tweets)>0
+
+def _mockUsers(monkeypatch, *users):
+    responses = cycle([{"data": {key: {"result": user} for key in ["user", "users", "user_result"]}} for user in users])
+    monkeypatch.setattr(twExtract, "_graphqlGet", lambda *args: SimpleNamespace(status_code=200, headers={}, json=lambda: next(responses)))
+
+ageRestricted = {"__typename": "UserUnavailable", "message": "User is age-restricted"}
+
+def test_twextract_ageRestrictedTriesOtherTokens(monkeypatch):
+    user = {"__typename": "User"}
+    _mockUsers(monkeypatch, ageRestricted, user)
+    assert twExtract.extractUser(testUser, ["a", "b"])["data"]["user"]["result"] == user
+
+def test_failedUserEmbedLinksToProfile(monkeypatch):
+    _mockUsers(monkeypatch, ageRestricted, None)
+    monkeypatch.setitem(twitfix.config["config"], "workaroundTokens", "a,b")
+    html = twitfix.app.test_client().get("/jack").get_data(as_text=True)
+    assert "User is age-restricted" in html
+    assert '<meta content="https://twitter.com/jack" property="og:url" />' in html

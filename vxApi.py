@@ -1,22 +1,28 @@
 import html
-from datetime import datetime
+from datetime import datetime, timezone
 from flask import json
 from configHandler import config
 from utils import stripEndTCO
 
 def getApiUserResponse(user):
     userResult = user["data"]["user"]["result"]
+    legacy = userResult.get("legacy", {})
+    core = userResult["core"]
+    createdAt = core.get("created_at")
+    if createdAt is None and "created_at_ms" in core:
+        # some don't expose created_at?
+        createdAt = datetime.fromtimestamp(core["created_at_ms"] / 1000, timezone.utc).strftime("%a %b %d %H:%M:%S +0000 %Y")
     return {
         "id": int(userResult["rest_id"]),
-        "screen_name": userResult["core"]["screen_name"],
-        "name": userResult["core"]["name"],
+        "screen_name": core["screen_name"],
+        "name": core["name"],
         "profile_image_url": userResult['avatar']["image_url"],
-        "description": userResult["legacy"]["description"],
+        "description": userResult.get("profile_bio", {}).get("description", legacy.get("description")),
         "location": userResult["location"]["location"],
-        "followers_count": userResult["legacy"]["followers_count"],
-        "following_count": userResult["legacy"]["friends_count"],
-        "tweet_count": userResult["legacy"]["statuses_count"],
-        "created_at": userResult["core"]["created_at"],
+        "followers_count": userResult.get("relationship_counts", {}).get("followers", legacy.get("followers_count")),
+        "following_count": userResult.get("relationship_counts", {}).get("following", legacy.get("friends_count")),
+        "tweet_count": userResult.get("tweet_counts", {}).get("tweets", legacy.get("statuses_count")),
+        "created_at": createdAt,
         "protected": userResult["privacy"]["protected"],
         "fetched_on": int(datetime.now().timestamp()),
     }
@@ -69,7 +75,7 @@ def getApiResponse(tweet,include_txt=False,include_rtf=False):
         user = tweet["core"]["user_result"]["result"]
     elif "user_results" in tweet["core"]:
         user = tweet["core"]["user_results"]["result"]
-    userL = user["legacy"]
+    userL = user.get("legacy",{})
     media=[]
     media_extended=[]
     hashtags=[]
@@ -77,6 +83,7 @@ def getApiResponse(tweet,include_txt=False,include_rtf=False):
     oldTweetVersion = False
     tweetArticle=None
     lang=None
+    translation=None
 
     if "screen_name" not in userL:
         userL["screen_name"] = user["core"]["screen_name"]
@@ -84,6 +91,14 @@ def getApiResponse(tweet,include_txt=False,include_rtf=False):
         userL["name"] = user["core"]["name"]
     if "profile_image_url_https" not in userL:
         userL["profile_image_url_https"] = user["avatar"]["image_url"]
+
+    if "grok_translated_post_with_availability" in tweet and tweet["grok_translated_post_with_availability"]["is_available"] and "data" in tweet["grok_translated_post_with_availability"]:
+        tlData = tweet["grok_translated_post_with_availability"]["data"]
+        translation = {
+            "source_language":tlData["source_language"],
+            "destination_language":tlData["destination_language"],
+            "text":tlData["translation"]
+        }
 
     #editedTweet=False
     try:
@@ -151,7 +166,10 @@ def getApiResponse(tweet,include_txt=False,include_rtf=False):
                         cardData = json.loads(i['value']['string_value'])
                         media_key = cardData['component_objects']['media_1']['data']['id']
                         media_entry = cardData['media_entities'][media_key]
-                        extendedInfo = getExtendedVideoOrGifInfo(media_entry)
+                        if "video_info" in media_entry:
+                            extendedInfo = getExtendedVideoOrGifInfo(media_entry)
+                        else: #320
+                            extendedInfo = getExtendedImageInfo(media_entry)
                         media.append(extendedInfo['url'])
                         media_extended.append(extendedInfo)
                         break
@@ -227,10 +245,11 @@ def getApiResponse(tweet,include_txt=False,include_rtf=False):
         sameMedia = True
 
     combinedMediaUrl = None
-    if len(media_extended) > 0 and sameMedia and media_extended[0]["type"] == "image" and len(media) > 1:
+    onlyImgs = [i["url"] for i in media_extended if i["type"]=="image"][:4]
+    if len(onlyImgs) > 1:
         host=config['config']['url']
         combinedMediaUrl = f'{host}/rendercombined.jpg?imgs='
-        for i in media:
+        for i in onlyImgs:
             combinedMediaUrl += i + ","
         combinedMediaUrl = combinedMediaUrl[:-1]
 
@@ -305,6 +324,7 @@ def getApiResponse(tweet,include_txt=False,include_rtf=False):
         "replyingToID": replyingToID,
         "fetched_on": int(datetime.now().timestamp()),
         "retweetURL":retweetURL,
+        "translation":translation
     }
     try:
         apiObject["date_epoch"] = int(datetime.strptime(tweetL["created_at"], "%a %b %d %H:%M:%S %z %Y").timestamp())

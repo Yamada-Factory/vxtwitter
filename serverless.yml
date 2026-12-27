@@ -29,6 +29,8 @@ provider:
     VXTWITTER_COMBINATION_METHOD: ${env:VXTWITTER_COMBINATION_METHOD, 'local'}
     VXTWITTER_GIF_CONVERT_API: ${env:VXTWITTER_GIF_CONVERT_API, ''}
     VXTWITTER_WORKAROUND_TOKENS: ${env:VXTWITTER_WORKAROUND_TOKENS, ''}
+    DEEPL_API_KEY: ${env:DEEPL_API_KEY, ''}
+    VXTWITTER_STATS: ${env:VXTWITTER_STATS, 'emf'}
     #VXTWITTER_PROXIES: ${env:VXTWITTER_PROXIES, ''}
 
 package:
@@ -45,9 +47,9 @@ plugins:
 functions:
   vxTwitterApp:
     handler: wsgi_handler.handler
-    url: true
-    timeout: 15
-    memorySize: 128
+    url: false
+    timeout: 10
+    memorySize: 512
     layers:
       - Ref: PythonRequirementsLambdaLayer
 

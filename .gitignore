@@ -16,3 +16,5 @@ build
 *.bat
 
 .venv
+# WIP WORKERS STUFF
+.wrangler/
